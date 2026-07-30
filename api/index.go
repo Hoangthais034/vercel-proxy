@@ -216,6 +216,9 @@ func clearCORSHeaders(header http.Header) {
 }
 
 func proxyURL(r *http.Request) string {
+	if u := r.URL.Query().Get("url"); u != "" {
+		return u
+	}
 	u := proxyURLPattern.ReplaceAllString(r.URL.Path, "$1//")
 	if r.URL.RawQuery != "" {
 		u += "?" + r.URL.RawQuery
