@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 )
@@ -24,21 +23,9 @@ const (
 
 var (
 	proxyURLPattern = regexp.MustCompile(`^/*(https?:)/*`)
-	defaultProxy    = newDefaultProxy()
 )
 
-func newDefaultProxy() *Proxy {
-	cfg := Config{
-		ForceReferer:  os.Getenv("FORCE_REFERER") == "true",
-		CustomReferer: os.Getenv("CUSTOM_REFERER"),
-	}
-	if v := os.Getenv("SOCKS5_PROXY"); v != "" {
-		cfg.Socks5Proxy = v
-	}
-	return mustNewProxy(cfg)
-}
-
-// Config controls proxy behavior without reading environment variables.
+// Config controls proxy behavior.
 type Config struct {
 	// Socks5Proxy routes all outbound upstream requests through a SOCKS5 proxy.
 	// It accepts either "host:port" or a "socks5://host:port" / "socks5h://host:port" URL.
@@ -90,23 +77,11 @@ func NewProxy(config Config) (*Proxy, error) {
 	return proxy, nil
 }
 
-func mustNewProxy(config Config) *Proxy {
-	proxy, err := NewProxy(config)
-	if err != nil {
-		panic(err)
-	}
-	return proxy
-}
-
 func internalServerError(w http.ResponseWriter, err error) {
 	if err != nil {
 		log.Printf("Internal server error: %v", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func Handler(w http.ResponseWriter, r *http.Request) {
-	defaultProxy.ServeHTTP(w, r)
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
