@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/yhoths/vercel-proxy/api"
 )
@@ -14,14 +15,46 @@ import (
 var BuildVersion = "dev"
 
 func main() {
-	addr := flag.String("addr", ":3000", "address to listen on")
+	addr := flag.String("addr", "", "address to listen on")
 	configPath := flag.String("config", "", "path to JSON config file")
 	flag.Parse()
+
+	if *addr == "" {
+		if port := os.Getenv("PORT"); port != "" {
+			*addr = ":" + port
+		} else {
+			*addr = ":3000"
+		}
+	}
 
 	config, err := loadConfig(*configPath)
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 		return
+	}
+
+	// Apply env vars to config when no config file is provided
+	if *configPath == "" {
+		if os.Getenv("FORCE_REFERER") == "true" {
+			config.ForceReferer = true
+		}
+		if v := os.Getenv("CUSTOM_REFERER"); v != "" {
+			config.CustomReferer = v
+		}
+		if v := os.Getenv("SOCKS5_PROXY"); v != "" {
+			config.Socks5Proxy = v
+		}
+		if v := os.Getenv("DOMAIN_WHITELIST"); v != "" {
+			for _, d := range strings.Split(v, ",") {
+				config.DomainWhitelist = append(config.DomainWhitelist, strings.TrimSpace(d))
+			}
+		}
+		if os.Getenv("DISABLE_COMPRESSION") == "true" {
+			config.DisableCompression = true
+		}
+		if os.Getenv("DISABLE_GLOBAL_CORS") == "true" {
+			config.DisableGlobalCORS = true
+		}
 	}
 
 	proxy, err := api.NewProxy(config)
@@ -30,6 +63,7 @@ func main() {
 		return
 	}
 
+	log.Printf("Listening on %s", *addr)
 	err = http.ListenAndServe(*addr, proxy)
 	if err != nil {
 		log.Fatalf("Failed to start server: %v", err)
