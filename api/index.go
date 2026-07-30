@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -23,7 +24,24 @@ const (
 
 var (
 	proxyURLPattern = regexp.MustCompile(`^/*(https?:)/*`)
+	defaultProxy    = newDefaultProxy()
 )
+
+func newDefaultProxy() *Proxy {
+	cfg := Config{
+		ForceReferer:  os.Getenv("FORCE_REFERER") == "true",
+		CustomReferer: os.Getenv("CUSTOM_REFERER"),
+	}
+	if v := os.Getenv("SOCKS5_PROXY"); v != "" {
+		cfg.Socks5Proxy = v
+	}
+	p, err := NewProxy(cfg)
+	if err != nil {
+		log.Printf("newDefaultProxy: %v, using empty config", err)
+		p, _ = NewProxy(Config{})
+	}
+	return p
+}
 
 // Config controls proxy behavior.
 type Config struct {
@@ -82,6 +100,10 @@ func internalServerError(w http.ResponseWriter, err error) {
 		log.Printf("Internal server error: %v", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+func Handler(w http.ResponseWriter, r *http.Request) {
+	defaultProxy.ServeHTTP(w, r)
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
