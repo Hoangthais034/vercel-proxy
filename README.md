@@ -1,27 +1,47 @@
 # Vercel Proxy
 
-Simple http proxy for Vercel.
+Simple HTTP proxy for Vercel.
 
-### Delpoy
+### Deploy
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fyhoths%2Fvercel-proxy)
+1. Push code lên GitHub repo của bạn.
+2. Vào [vercel.com](https://vercel.com) → Import Git Repository → chọn repo → Deploy.
+3. Set environment variables (nếu cần):
+
+| Variable | Value | Mô tả |
+|----------|-------|-------|
+| `FORCE_REFERER` | `true` | Tự động thêm Referer header khi request gốc thiếu |
+| `CUSTOM_REFERER` | `https://gelbooru.com/` | Referer value (mặc định lấy origin của URL đích) |
+| `SOCKS5_PROXY` | `host:port` | SOCKS5 proxy cho upstream request (nếu cần) |
 
 ### Usage
 
-```javascript
-fetch("https://project-name.vercel.app/https://example.com?param1=value1&param2=value2")
-.then((res) => res.text())
-.then(console.log.bind(console))
-.catch(console.error.bind(console));
-
 ```
+curl -L https://project.vercel.app/https://gelbooru.com/index.php?page=post&s=view&id=12345
+```
+
+```javascript
+fetch("https://project.vercel.app/https://example.com")
+  .then(res => res.text())
+  .then(console.log)
+```
+
+### Docker (self-host)
 
 ```bash
-curl -L https://project-name.vercel.app/https:/example.com?param1=value1&param2=value2
+docker build -t vercel-proxy .
+docker run -d --name vercel-proxy -p 3000:3000 vercel-proxy --config /path/to/config.json
 ```
 
-Just add `https://project-name.vercel.app/` before the url you want to proxy.
+### Config file
+
+```json
+{
+  "forceReferer": true,
+  "customReferer": "https://gelbooru.com/"
+}
+```
 
 ### License
 
-**vercel-proxy** is released under the MIT license. [See LICENSE](LICENSE) for details.
+MIT
