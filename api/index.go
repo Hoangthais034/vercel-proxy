@@ -8,13 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 )
 
 const (
-	githubRepoURL    = "https://github.com/yhoths/vercel-proxy"
 	identityEncoding = "identity"
 
 	corsAllowOrigin  = "*"
@@ -24,49 +22,17 @@ const (
 
 var (
 	proxyURLPattern = regexp.MustCompile(`^/*(https?:)/*`)
-	defaultProxy    = newDefaultProxy()
 )
 
-func newDefaultProxy() *Proxy {
-	cfg := Config{
-		ForceReferer:  os.Getenv("FORCE_REFERER") == "true",
-		CustomReferer: os.Getenv("CUSTOM_REFERER"),
-	}
-	if v := os.Getenv("SOCKS5_PROXY"); v != "" {
-		cfg.Socks5Proxy = v
-	}
-	p, err := NewProxy(cfg)
-	if err != nil {
-		log.Printf("newDefaultProxy: %v, using empty config", err)
-		p, _ = NewProxy(Config{})
-	}
-	return p
-}
-
-// Config controls proxy behavior.
 type Config struct {
-	// Socks5Proxy routes all outbound upstream requests through a SOCKS5 proxy.
-	// It accepts either "host:port" or a "socks5://host:port" / "socks5h://host:port" URL.
-	Socks5Proxy string `json:"socks5Proxy,omitempty"`
-
-	// DomainWhitelist limits target hosts. Empty means all domains are allowed.
-	// Entries match the exact domain and its subdomains. Wildcard characters * and ? are supported.
-	// Prefix an entry with - to exclude it. Suffix :port limits the entry to that port; :0 allows any port.
-	DomainWhitelist []string `json:"domainWhitelist,omitempty"`
-
-	// DisableCompression asks upstream servers for an uncompressed response.
-	DisableCompression bool `json:"disableCompression,omitempty"`
-
-	// DisableGlobalCORS disables proxy-managed CORS headers for all responses.
-	DisableGlobalCORS bool `json:"disableGlobalCors,omitempty"`
-
-	// ForceReferer sets Referer header on upstream requests when missing.
-	// If CustomReferer is set, that value is used; otherwise defaults to the target origin.
-	ForceReferer  bool   `json:"forceReferer,omitempty"`
-	CustomReferer string `json:"customReferer,omitempty"`
+	Socks5Proxy      string   `json:"socks5Proxy,omitempty"`
+	DomainWhitelist  []string `json:"domainWhitelist,omitempty"`
+	DisableCompression bool  `json:"disableCompression,omitempty"`
+	DisableGlobalCORS bool   `json:"disableGlobalCors,omitempty"`
+	ForceReferer     bool     `json:"forceReferer,omitempty"`
+	CustomReferer    string   `json:"customReferer,omitempty"`
 }
 
-// Proxy is a configurable reverse proxy handler.
 type Proxy struct {
 	client             *http.Client
 	domainWhitelist    []domainRule
@@ -76,7 +42,6 @@ type Proxy struct {
 	customReferer      string
 }
 
-// NewProxy creates a reusable proxy handler with explicit configuration.
 func NewProxy(config Config) (*Proxy, error) {
 	client, err := newHTTPClient(config.Socks5Proxy)
 	if err != nil {
@@ -91,7 +56,6 @@ func NewProxy(config Config) (*Proxy, error) {
 		customReferer:      config.CustomReferer,
 	}
 	proxy.client.CheckRedirect = proxy.checkRedirect
-
 	return proxy, nil
 }
 
@@ -100,10 +64,6 @@ func internalServerError(w http.ResponseWriter, err error) {
 		log.Printf("Internal server error: %v", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func Handler(w http.ResponseWriter, r *http.Request) {
-	defaultProxy.ServeHTTP(w, r)
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -116,22 +76,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if p.globalCORS {
 		setCORSHeaders(w)
-
-		// Handle the OPTIONS preflight request
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 	}
 
-	// Redirect to the GitHub repository
-	if r.URL.Path == "/" {
-		http.Redirect(w, r, githubRepoURL, http.StatusMovedPermanently)
+	rawURL := proxyURL(r)
+	if rawURL == "" {
+		http.Error(w, "missing url", http.StatusBadRequest)
 		return
 	}
-
-	// Get the URL to proxy
-	rawURL := proxyURL(r)
 	targetURL, err := parseTargetURL(rawURL)
 	if err != nil {
 		http.Error(w, "invalid url: "+rawURL, http.StatusBadRequest)
@@ -142,7 +97,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Create a new request
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL.String(), r.Body)
 	if err != nil {
 		internalServerError(w, err)
@@ -160,7 +114,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Send the request to the real server
 	resp, err := p.client.Do(req)
 	if err != nil {
 		var domainErr *domainNotAllowedError
@@ -183,18 +136,9 @@ func proxyRaw(w http.ResponseWriter, resp *http.Response, req *http.Request, glo
 	if globalCORS {
 		setCORSHeaders(w)
 	}
-	if w.Header().Get("Referer") != "" {
-		w.Header().Del("Referer")
-		w.Header().Add("Referer", req.Host)
-	}
 	w.WriteHeader(resp.StatusCode)
-
-	// Copy the response body to the output stream
 	_, err := io.Copy(w, resp.Body)
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }
 
 func setCORSHeaders(w http.ResponseWriter) {
@@ -290,10 +234,6 @@ func parseSocks5ProxyURL(rawProxy string) (*url.URL, error) {
 	return proxyURL, nil
 }
 
-func (p *Proxy) isDomainAllowed(targetURL *url.URL) bool {
-	return isDomainURLAllowed(targetURL, p.domainWhitelist)
-}
-
 func (p *Proxy) checkDomain(targetURL *url.URL) error {
 	if p.isDomainAllowed(targetURL) {
 		return nil
@@ -306,6 +246,10 @@ func (p *Proxy) checkRedirect(req *http.Request, via []*http.Request) error {
 		return errors.New("stopped after 10 redirects")
 	}
 	return p.checkDomain(req.URL)
+}
+
+func (p *Proxy) isDomainAllowed(targetURL *url.URL) bool {
+	return isDomainURLAllowed(targetURL, p.domainWhitelist)
 }
 
 type domainNotAllowedError struct {

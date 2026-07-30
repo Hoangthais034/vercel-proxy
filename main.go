@@ -6,22 +6,38 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/yhoths/vercel-proxy/api"
 )
 
-// BuildVersion is set at build time via -ldflags.
 var BuildVersion = "dev"
 
 func main() {
-	addr := flag.String("addr", ":3000", "address to listen on")
 	configPath := flag.String("config", "", "path to JSON config file")
 	flag.Parse()
 
-	config, err := loadConfig(*configPath)
-	if err != nil {
-		log.Fatalf("Failed to load config: %v", err)
-		return
+	config := loadConfig(*configPath)
+
+	if v := os.Getenv("FORCE_REFERER"); v == "true" {
+		config.ForceReferer = true
+	}
+	if v := os.Getenv("CUSTOM_REFERER"); v != "" {
+		config.CustomReferer = v
+	}
+	if v := os.Getenv("SOCKS5_PROXY"); v != "" {
+		config.Socks5Proxy = v
+	}
+	if v := os.Getenv("DOMAIN_WHITELIST"); v != "" {
+		for _, d := range strings.Split(v, ",") {
+			config.DomainWhitelist = append(config.DomainWhitelist, strings.TrimSpace(d))
+		}
+	}
+	if os.Getenv("DISABLE_COMPRESSION") == "true" {
+		config.DisableCompression = true
+	}
+	if os.Getenv("DISABLE_GLOBAL_CORS") == "true" {
+		config.DisableGlobalCORS = true
 	}
 
 	proxy, err := api.NewProxy(config)
@@ -30,26 +46,28 @@ func main() {
 		return
 	}
 
-	err = http.ListenAndServe(*addr, proxy)
-	if err != nil {
-		log.Fatalf("Failed to start server: %v", err)
-		return
+	addr := ":" + os.Getenv("PORT")
+	if addr == ":" {
+		addr = ":3000"
 	}
+
+	log.Printf("Listening on %s", addr)
+	log.Fatal(http.ListenAndServe(addr, proxy))
 }
 
-func loadConfig(path string) (api.Config, error) {
+func loadConfig(path string) api.Config {
 	if path == "" {
-		return api.Config{}, nil
+		return api.Config{}
 	}
-
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return api.Config{}, err
+		log.Printf("Warning: cannot read config: %v", err)
+		return api.Config{}
 	}
-
 	var config api.Config
 	if err := json.Unmarshal(data, &config); err != nil {
-		return api.Config{}, err
+		log.Printf("Warning: invalid config JSON: %v", err)
+		return api.Config{}
 	}
-	return config, nil
+	return config
 }
